@@ -261,6 +261,36 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(r.status_code, 404)
         self.assertEqual(r.get_json(), {"error": "incident not found"})
 
+    def test_triage_evidence_includes_event_level_fields(self):
+        events = json.loads(
+            (SCEN / "02_credential_compromise.json").read_text()
+        )["events"]
+        iid = self.inc(events)["incident_id"]
+
+        r = self.c.get(f"/incidents/{iid}/triage")
+        self.assertEqual(r.status_code, 200)
+        body = r.get_json()
+        # Evidence must carry event-level fields so the dashboard can render them.
+        self.assertGreater(len(body["evidence"]), 0)
+        for e in body["evidence"]:
+            self.assertTrue(e.get("event_id"))
+            self.assertTrue(e.get("source"))
+            self.assertTrue(e.get("event_type"))
+            self.assertTrue(e.get("timestamp"))
+            self.assertTrue(e.get("description"))
+
+    def test_dashboard_detail_html_escapes_evidence_fields(self):
+        # Confirm the dashboard template escapes all evidence-derived fields in
+        # its static markup (static guard; no JS runner available).
+        s = (ROOT / "frontend" / "dashboard.html").read_text()
+        for field in ("e.event_id", "e.source", "e.event_type", "e.timestamp", "e.description"):
+            hits = __import__("re").findall(
+                r"\$\{([^}]*" + __import__("re").escape(field) + r"[^}]*)\}", s
+            )
+            self.assertTrue(hits, f"{field} not rendered in dashboard template?")
+            for h in hits:
+                self.assertIn("esc(", h, f"{field} rendered without esc(): {h}")
+
     def test_state_consistent_across_api_views(self):
         events = json.loads((SCEN / "02_credential_compromise.json").read_text())["events"]
         i = self.inc(events)

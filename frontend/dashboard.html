@@ -222,6 +222,13 @@ ${(i.recommendations||[]).map((r,k)=>{
       const recs = (t.recommendations||[]).map(r=>`<tr><td class="p-${esc(r.priority)}">${esc(r.priority)}</td>
         <td>${esc(r.action)}</td><td class="muted">${esc(r.rationale)}</td>
         <td class="muted" style="font-size:11px">${(r.sources||[]).map(s=>esc(s)).join(", ")}</td></tr>`).join("");
+      const evRows = (t.evidence||[]).map(e=>`<tr>
+        <td><span class="eid">${esc(e.event_id)}</span></td>
+        <td>${esc(e.source)}</td>
+        <td>${esc(e.event_type)}</td>
+        <td>${esc(e.timestamp)}</td>
+        <td>${esc(e.description)}</td>
+      </tr>`).join("");
       el.innerHTML = `<div class="row"><span class="muted">Provider:</span> <b>${esc(t.provider)}</b></div>
         <div class="row"><span class="muted">Confidence:</span> <b>${Math.round(t.confidence*100)}%</b></div>
         <div class="row"><span class="muted">Severity:</span> <b>${esc(t.severity)}</b></div>
@@ -229,6 +236,9 @@ ${(i.recommendations||[]).map((r,k)=>{
         <div class="row"><span class="muted">Rationale:</span> <span>${esc(t.rationale)}</span></div>
         <div class="muted" style="font-size:11px;margin:6px 0 4px">Retrieved playbook citations:</div>
         <div>${citations||'<span class="muted">None matched.</span>'}</div>
+        <div class="muted" style="font-size:11px;margin:10px 0 4px">Event-level evidence:</div>
+        <table><tr><th>Event ID</th><th>Source</th><th>Type</th><th>Timestamp</th><th>Description</th></tr>
+        ${evRows||'<tr><td colspan="5" class="muted">No event-level evidence available.</td></tr>'}</table>
         <table><tr><th style="width:60px">Priority</th><th>Recommended Action</th><th>Rationale</th><th>Sources</th></tr>
         ${recs||'<tr><td colspan="4" class="muted">No recommendations.</td></tr>'}</table>
         <div class="muted" style="font-size:11px;margin-top:8px">All recommendations require human approval; response actions are SIMULATED only.</div>`;
