@@ -31,7 +31,7 @@ td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top}tr.
 </style></head><body>
 <header><h1>CYBER<span>-SOC</span> AGENT</h1>
 <div class="tabs"><div class="tab active" data-v="dashboard">Dashboard</div><div class="tab" data-v="alerts">Alerts</div>
-<div class="tab" data-v="incidents">Incidents</div><div class="tab" data-v="audit">Audit</div></div></header>
+<div class="tab" data-v="incidents">Incidents</div><div class="tab" data-v="triage">Triage</div><div class="tab" data-v="audit">Audit</div></div></header>
 <main id="main"></main>
 <script>
 const main = document.getElementById("main");
@@ -46,7 +46,23 @@ const up = s => esc((s || "").toUpperCase());
 async function j(url, o){ const r = await fetch(url, o); return r.json(); }
 const post = (url, body) => j(url, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body||{})});
 
-function render(v, p){ return ({dashboard:rDash, alerts:rAlerts, incidents:rIncs, audit:rAudit, detail:rDetail})[v](p); }
+function render(v, p){ return ({dashboard:rDash, alerts:rAlerts, incidents:rIncs, audit:rAudit, detail:rDetail, triage:rTriage})[v](p); }
+
+async function rTriage(){
+  const incs = await j("/incidents?limit=500");
+  if (!incs.length) {
+    main.innerHTML = `<div class="panel"><h2>Triage</h2><div class="muted">No incidents yet. Run scripts/replay.py or POST /events/upload to ingest a scenario.</div></div>`;
+    return;
+  }
+  main.innerHTML = `<div class="panel"><h2>Triage</h2>
+    <p class="muted">Select an incident to view its evidence-grounded triage summary, retrieved playbook citations, and prioritized recommendations.</p>
+    <table><tr><th>ID</th><th>Title</th><th>Severity</th><th>Confidence</th><th>Risk</th><th>Status</th></tr>
+    ${incs.map(i => `<tr class="clickable" data-id="${esc(i.incident_id)}"><td>${esc(i.incident_id)}</td>
+      <td>${esc(i.title)}</td><td><span class="${sev(i.severity)}">${up(i.severity)}</span></td>
+      <td>${Math.round(i.confidence*100)}%</td><td>${Number(i.risk_score)||"-"}</td><td>${esc(i.status)}</td></tr>`).join("")}
+    </table></div>`;
+  wire();
+}
 
 function incTable(list){
   if(!list.length) return '<div class="muted">No incidents yet. Run scripts/replay.py or POST /events/upload.</div>';
@@ -134,6 +150,9 @@ async function rDetail(id){
   <div class="panel"><h2>Attack Chain</h2><div class="chain">${(i.attack_chain||[]).map((s,k,a)=>`<div class="step">${esc(s)}</div>`+(k<a.length-1?"&rarr;":"")).join("")||'<span class="muted">Single-stage</span>'}</div></div>
   <div class="panel"><h2>MITRE ATT&amp;CK (deterministic mapping)</h2>${(i.mitre_techniques||[]).map(m=>`<span class="chip ${esc(m.status)}">${esc(m.technique_id)} ${esc(m.technique_name)} (${esc(m.status)}, ${Math.round(m.confidence*100)}%)</span>`).join("")||'<span class="muted">None</span>'}</div>
   <div class="panel"><h2>Evidence</h2>${(i.evidence||[]).map(e=>`<span class="eid">${esc(e)}</span>`).join(" ")}</div>
+  <div class="panel" id="triage-${esc(i.incident_id)}"><h2>Triage Summary (deterministic)</h2>
+    <div class="muted">Loading triage summary and playbook citations&hellip;</div>
+  </div>
   <div class="panel"><h2>AI Investigation (provider: ${esc(inv.provider)||"n/a"})</h2>
    <p><b>Summary:</b> ${esc(inv.incident_summary)||"Not investigated."}</p><p><b>Severity:</b> ${esc(inv.severity_explanation)}</p>
    <p><b>Could this be benign?</b> ${esc(inv.alternative_explanation)}</p>
@@ -192,6 +211,32 @@ ${(i.recommendations||[]).map((r,k)=>{
   }));
 
   bindActions(document.getElementById("actions"));
+
+  // Fetch and render the evidence-grounded triage summary for this incident.
+  (async () => {
+    try {
+      const t = await j(`/incidents/${encodeURIComponent(i.incident_id)}/triage`);
+      const el = document.getElementById(`triage-${esc(i.incident_id)}`);
+      if (!el) return;
+      const citations = (t.retrieved||[]).map(h=>`<span class="eid">${esc(h.citation)}</span> ${esc(h.section)}`).join(" ");
+      const recs = (t.recommendations||[]).map(r=>`<tr><td class="p-${esc(r.priority)}">${esc(r.priority)}</td>
+        <td>${esc(r.action)}</td><td class="muted">${esc(r.rationale)}</td>
+        <td class="muted" style="font-size:11px">${(r.sources||[]).map(s=>esc(s)).join(", ")}</td></tr>`).join("");
+      el.innerHTML = `<div class="row"><span class="muted">Provider:</span> <b>${esc(t.provider)}</b></div>
+        <div class="row"><span class="muted">Confidence:</span> <b>${Math.round(t.confidence*100)}%</b></div>
+        <div class="row"><span class="muted">Severity:</span> <b>${esc(t.severity)}</b></div>
+        <p class="muted">${esc(t.summary)}</p>
+        <div class="row"><span class="muted">Rationale:</span> <span>${esc(t.rationale)}</span></div>
+        <div class="muted" style="font-size:11px;margin:6px 0 4px">Retrieved playbook citations:</div>
+        <div>${citations||'<span class="muted">None matched.</span>'}</div>
+        <table><tr><th style="width:60px">Priority</th><th>Recommended Action</th><th>Rationale</th><th>Sources</th></tr>
+        ${recs||'<tr><td colspan="4" class="muted">No recommendations.</td></tr>'}</table>
+        <div class="muted" style="font-size:11px;margin-top:8px">All recommendations require human approval; response actions are SIMULATED only.</div>`;
+    } catch (err) {
+      const el = document.getElementById(`triage-${esc(i.incident_id)}`);
+      if (el) el.innerHTML = `<div class="muted">Unable to load triage summary.</div>`;
+    }
+  })();
 }
 render("dashboard");
 </script></body></html>

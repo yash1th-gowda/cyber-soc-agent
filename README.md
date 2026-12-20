@@ -46,8 +46,10 @@ import json, urllib.request as u
 ev = json.load(open("data/scenarios/02_credential_compromise.json"))["events"]
 u.urlopen(u.Request("http://127.0.0.1:5000/events/upload", json.dumps({"events": ev}).encode(), {"Content-Type": "application/json"}))
 PY
-# 3. Open http://127.0.0.1:5000 in a browser, or:
-# 4. Get a triage summary for the incident:
+# 3. Open http://127.0.0.1:5000 in a browser, click "Triage" on an incident to see
+#    its evidence-grounded summary, retrieved playbook citations, and prioritized
+#    recommendations; or:
+# 4. Get a triage summary via API:
 # curl http://127.0.0.1:5000/incidents/<incident_id>/triage
 ```
 python -m unittest discover -s tests -p "test_*.py"  # dependency-light test runner

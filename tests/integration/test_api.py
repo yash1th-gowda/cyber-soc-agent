@@ -214,6 +214,53 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(self.c.get("/dashboard/summary").status_code, 200)
         self.assertIn(b"CYBER", self.c.get("/").data)
 
+    def test_dashboard_includes_triage_tab(self):
+        html = self.c.get("/").data
+        self.assertIn(b'data-v="triage"', html)
+
+    def test_triage_panel_references_triage_endpoint(self):
+        html = self.c.get("/").data
+        self.assertIn(b"/incidents/", html)
+        self.assertIn(b"/triage", html)
+
+    def test_triage_endpoint_structure_on_incident(self):
+        events = json.loads(
+            (SCEN / "02_credential_compromise.json").read_text()
+        )["events"]
+        iid = self.inc(events)["incident_id"]
+
+        r = self.c.get(f"/incidents/{iid}/triage")
+        self.assertEqual(r.status_code, 200)
+        body = r.get_json()
+        self.assertEqual(body["incident_id"], iid)
+        self.assertEqual(body["provider"], "deterministic")
+        self.assertGreaterEqual(body["confidence"], 0.0)
+        self.assertLessEqual(body["confidence"], 1.0)
+        self.assertIsInstance(body["summary"], str)
+        self.assertIsInstance(body["evidence"], list)
+        self.assertIsInstance(body["retrieved"], list)
+        self.assertIsInstance(body["recommendations"], list)
+        self.assertIsInstance(body["rationale"], str)
+        self.assertIsInstance(body["next_steps"], list)
+
+        # Every retrieved chunk carries a citation and text.
+        for h in body["retrieved"]:
+            self.assertTrue(h["citation"])
+            self.assertTrue(h["text"])
+            self.assertTrue(h["section"])
+
+        # Every recommendation requires approval and lists sources.
+        for rec in body["recommendations"]:
+            self.assertTrue(rec["requires_approval"])
+            self.assertTrue(rec["sources"])
+            self.assertTrue(rec["action"])
+            self.assertTrue(rec["rationale"])
+
+    def test_triage_endpoint_unknown_incident_404(self):
+        r = self.c.get("/incidents/INC-NOPE/triage")
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.get_json(), {"error": "incident not found"})
+
     def test_state_consistent_across_api_views(self):
         events = json.loads((SCEN / "02_credential_compromise.json").read_text())["events"]
         i = self.inc(events)
