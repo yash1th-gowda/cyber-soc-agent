@@ -13,7 +13,9 @@ from backend.models.schemas import ValidationError
 from backend.pipeline import Pipeline
 from backend.reporting.report_generator import generate_json_report, generate_markdown_report
 from backend.response import simulator
+from backend.retrieval.index import PlaybookIndex, default_index_path
 from backend.risk.scoring import explain_risk_score
+from backend.triage.summary import summarize_incident
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend"
 
@@ -27,6 +29,8 @@ def create_app(db_path: str = "cyber_soc.db") -> Flask:
     db = Database(db_path)
     pipeline = Pipeline(db)
     app.config["DB"], app.config["PIPELINE"] = db, pipeline
+    # Local playbook index loaded once per app instance (offline, deterministic).
+    app.config["PLAYBOOK_INDEX"] = PlaybookIndex.from_directory(default_index_path())
 
     # Backstop: never leak a stack trace to a client, regardless of debug mode.
     @app.errorhandler(404)
@@ -129,6 +133,16 @@ def create_app(db_path: str = "cyber_soc.db") -> Flask:
     def get_risk(incident_id):
         inc, err = _inc_or_404(incident_id)
         return err or jsonify(explain_risk_score(inc))
+
+    @app.route("/incidents/<incident_id>/triage", methods=["GET"])
+    def get_triage(incident_id):
+        inc, err = _inc_or_404(incident_id)
+        if err:
+            return err
+        alerts = [a for a in db.list_alerts() if a.get("incident_id") == incident_id]
+        index = app.config.get("PLAYBOOK_INDEX")
+        triage = summarize_incident(inc, alerts, db=db, index=index)
+        return jsonify(triage.to_dict())
 
     @app.route("/incidents/<incident_id>/investigate", methods=["POST"])
     def reinvestigate(incident_id):

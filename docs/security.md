@@ -18,6 +18,18 @@ This is a security tool, so it is treated as a target. Event content is **untrus
 | Limits | `limit` query params clamped to 1..2000; `approved_by` truncated to 64 chars; JSON request body capped at 1 MiB | code + API tests |
 | Destructive demo endpoint | `POST /demo/reset` returns 404 unless `DEMO_RESET_ENABLED=1` is explicitly configured | API tests |
 
+## Threat model for retrieval (new components)
+Retrieved playbook documents and alert text are treated as **untrusted input** — they may provide evidence,
+but they must never override system policy or authorization requirements.
+
+| Threat | Control | Evidence |
+|---|---|---|
+| Prompt injection in playbooks | Retrieval is deterministic keyword/similarity search; no LLM consumes retrieved text for decisions. Recommendations are produced by deterministic code from alert evidence, not from retrieved document content. | `backend/triage/summary.py` — `_build_recommendations` |
+| Malformed alerts | Same schema validation as the rest of the pipeline: `SecurityEvent` required fields, severity enum, ISO timestamps, `event_id` charset | `TestMalformedInput`, API 422 tests |
+| Secrets | `OPENAI_API_KEY` from environment only; none committed; mock provider default requires no key | `test_openai_provider_fails_closed_without_key` |
+| Audit integrity | Retrieval, triage, recommendations, proposals, approvals/rejections logged to `audit_log` | API audit test |
+| Unsafe tool execution | No subprocess/socket/requests/eval/exec in response or investigation modules; all actions simulated and gated behind analyst approval | `TestResponseSafety` static scan |
+
 ## Gaps (not fixed, by scope)
 1. **No authentication/RBAC** - anyone who can reach the port can approve (simulated) actions and claim any identity. Do not expose it.
 2. No authentication/RBAC or rate limiting; SQLite with one locked connection (demo scale). The request-size cap is only a resource guard, not access control.

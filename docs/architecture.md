@@ -1,7 +1,33 @@
 # Architecture
 
-Modular monolith: `frontend/dashboard.html` -> Flask API (`backend/api/app.py`) -> `Pipeline` (`backend/pipeline.py`)
--> deterministic modules -> SQLite. No queues, no services, no network hops between components.
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    Analyst (browser / curl)                     │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+┌─────────────────────────────────────────────────────────────────┐
+│                      Flask API (`backend/api/app.py`)           │
+│  /events  /alerts  /incidents  /incidents/{id}/triage           │
+│  /incidents/{id}/actions  /actions/{id}/approve|reject  /audit  │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+┌─────────────────────────────────────────────────────────────────┐
+│  Alert validation (`models/schemas.py`) -> Pipeline             │
+│  -> Detect -> Correlate -> Enrich -> Investigate -> Recommend   │
+│  -> Respond (simulated only, human-approved)                    │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+┌─────────────────────────────────────────────────────────────────┐
+│  Retrieval layer (`backend/retrieval/`) + Triage                │
+│  docs/playbooks/*.md -> keyword/similarity search -> citations  │
+│  + evidence-grounded summary (`backend/triage/summary.py`)      │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                    SQLite (events, alerts, incidents,
+                    response_actions, audit_log)
+```
 
 ## Flow
 1. **Validate** (`models/schemas.py`): `SecurityEvent.from_dict` - required fields, severity enum, ISO timestamp,
@@ -15,11 +41,15 @@ Modular monolith: `frontend/dashboard.html` -> Flask API (`backend/api/app.py`) 
    evidence-event timestamps are within 15 minutes". Single alerts still become incidents.
 5. **Enrich**: timeline from real event timestamps; attack chain from a fixed rule ordering; MITRE from a static 7-row table
    (status `confirmed` if alert confidence >= 0.75 else `suspected`); risk score formula below.
-6. **Investigate** (`investigation/`): one agent -> `LLMProvider`. `MockProvider` is extractive: each field is a formatting of
+6. **Retrieve** (`backend/retrieval/index.py`): keyword/similarity search over `docs/playbooks/*.md`, returning heading-anchored
+   chunks with stable citations (`doc_id#section`). No embeddings, no network, deterministic.
+7. **Triage** (`backend/triage/summary.py`): incident + alerts + retrieved context -> evidence-grounded summary,
+   prioritized recommendations (each `requires_approval: true`), confidence, and rationale. Provider is `deterministic`.
+8. **Investigate** (`investigation/`): one agent -> `LLMProvider`. `MockProvider` is extractive: each field is a formatting of
    structured data already in the incident, so it cannot invent events, IPs, techniques, or claim execution.
-7. **Recommend** (`mitigation/planner.py`): static rule -> action table; all `requires_approval: true`.
-8. **Respond** (`response/simulator.py`): propose (`pending_approval`) -> human approve/reject -> `execute_simulated` only from `approved`.
-9. **Report** (`reporting/`) and **audit** (`audit_log` table) for every system and human action.
+9. **Recommend** (`mitigation/planner.py`): static rule -> action table; all `requires_approval: true`.
+10. **Respond** (`response/simulator.py`): propose (`pending_approval`) -> human approve/reject -> `execute_simulated` only from `approved`.
+11. **Report** (`reporting/`) and **audit** (`audit_log` table) for every system and human action.
 
 ## API safety defaults
 The Flask app caps incoming request bodies at 1 MiB. The destructive `POST /demo/reset` endpoint is disabled unless `DEMO_RESET_ENABLED=1` is explicitly set. These safeguards reduce accidental or oversized demo requests; they do not provide authentication, authorization, or rate limiting.

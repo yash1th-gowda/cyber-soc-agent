@@ -6,8 +6,8 @@ autonomous SOC and does not replace analysts.
 
 ```
 events -> validation -> detection rules (+ anomaly signal) -> alerts -> correlation -> incident
-       -> timeline / attack chain / MITRE / risk -> AI investigation -> recommendations
-       -> HUMAN approval -> SIMULATED response -> report -> audit trail
+       -> timeline / attack chain / MITRE / risk -> retrieval + triage summary
+       -> HUMAN review / recommendations -> HUMAN approval -> SIMULATED response -> report -> audit trail
 ```
 
 **Every response action requires explicit human approval and is simulation-only.** No code path touches a real
@@ -26,28 +26,48 @@ network, host, firewall, or identity provider (enforced by a static test).
 - 6 synthetic scenarios, including one benign false-positive check
 
 ## Not implemented
-By design/scope: authentication/RBAC, RAG, attack-graph UI, WebSocket live feed, real LLM call.
-`OpenAIProvider` is an unimplemented, untested extension point that fails closed.
+By design/scope: authentication/RBAC, real RAG (embedding models / vector DB), attack-graph UI, WebSocket live feed, real LLM call, real response actions. `OpenAIProvider` is an unimplemented, untested extension point that fails closed. Playbook retrieval is keyword/similarity based (no embeddings, no network).
 
 ## Run
 ```bash
 pip install -r requirements.txt
-python3 -m backend.api.app            # http://127.0.0.1:5000  (binds localhost; no auth!)
+python -m backend.api.app            # http://127.0.0.1:5000  (binds localhost; no auth!)
 python3 scripts/replay.py --list
 python3 scripts/replay.py --scenario credential_compromise --db cyber_soc.db   # same DB as the server -> visible in dashboard
 python3 scripts/replay.py --all
-python3 -m unittest discover -s tests -p "test_*.py"  # dependency-light test runner
+
+Demo flow:
+```bash
+# 1. Start the server
+python -m backend.api.app
+# 2. Ingest a scenario into the running server (credential compromise primary demo)
+python3 - <<'PY'
+import json, urllib.request as u
+ev = json.load(open("data/scenarios/02_credential_compromise.json"))["events"]
+u.urlopen(u.Request("http://127.0.0.1:5000/events/upload", json.dumps({"events": ev}).encode(), {"Content-Type": "application/json"}))
+PY
+# 3. Open http://127.0.0.1:5000 in a browser, or:
+# 4. Get a triage summary for the incident:
+# curl http://127.0.0.1:5000/incidents/<incident_id>/triage
 ```
+python -m unittest discover -s tests -p "test_*.py"  # dependency-light test runner
+```
+Triage example (`GET /incidents/{id}/triage`) returns: evidence event descriptions, retrieved
+playbook chunks with stable citations, prioritized recommendations (each `requires_approval: true`),
+an explainable summary, and confidence/rationale.
+
 Or load a scenario into a running server:
 ```python
 import json, urllib.request as u
 ev = json.load(open("data/scenarios/02_credential_compromise.json"))["events"]
 u.urlopen(u.Request("http://127.0.0.1:5000/events/upload", json.dumps({"events": ev}).encode(), {"Content-Type": "application/json"}))
 ```
-Config via env (`.env.example`): `LLM_PROVIDER=mock`, `DB_PATH`, `PORT`, `HOST`, `FLASK_DEBUG` (off by default), and `DEMO_RESET_ENABLED` (off by default). JSON requests are limited to 1 MiB. The destructive `POST /demo/reset` route returns 404 unless `DEMO_RESET_ENABLED=1` is explicitly set.
+Config via env (`.env.example`): `LLM_PROVIDER=mock`, `DB_PATH`, `PORT`, `HOST`, `FLASK_DEBUG` (off by default),
+`SOC_PLAYBOOK_DIR` (default `docs/playbooks`), and `DEMO_RESET_ENABLED` (off by default). JSON requests are limited to
+1 MiB. The destructive `POST /demo/reset` route returns 404 unless `DEMO_RESET_ENABLED=1` is explicitly set.
 
 ## API
-`POST /events`, `POST /events/upload`, `GET /events|/alerts|/incidents`, `GET /incidents/{id}[/timeline|/evidence|/mitre|/risk]`,
+`POST /events`, `POST /events/upload`, `GET /events|/alerts|/incidents`, `GET /incidents/{id}[/timeline|/evidence|/mitre|/risk|/triage]`,
 `POST /incidents/{id}/investigate`, `POST /incidents/{id}/actions` (`{"recommendation_index": n}`),
 `POST /actions/{id}/approve|reject`, `GET /reports/{id}?format=markdown|json`, `GET /dashboard/summary`, `GET /audit`, `GET /health`. `POST /demo/reset` is disabled by default and intended only for disposable local demo data.
 Errors are JSON; 409 for duplicate/conflicting state, 422 validation, 413 oversized request, 400 malformed request; stack traces are never returned.
