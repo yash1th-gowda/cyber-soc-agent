@@ -36,3 +36,51 @@ about LLM-provider quality.
 
 ## Baselines
 Only the combined system was built; comparisons to rules-only/ML-only/LLM-only are descriptive, not measured.
+
+## Deterministic evaluation corpus (new)
+
+A second, self-contained evaluation corpus lives in `data/eval/synthetic_cases.jsonl`. It covers all seven detection rules plus edge cases (out-of-order ingestion, below-threshold bursts, success-before-failures, benign mixing, large byte transfers). Each case states expected alert rules, incident count, playbook document IDs to retrieve, and expected recommendation actions.
+
+### Run the evaluation
+
+```bash
+python scripts/evaluate.py
+```
+
+Output is a per-case table with alert match, incident count, retrieval precision/recall, triage recall, and evidence recall:
+
+```
+case_id                  alert  incident   ret_P  ret_R  tri_R  evid_R status
+-----------------------------------------------------------------------------
+eval_bf_standard         True   1/1        1.0    1.0    1.0    1.0    PASS
+eval_cc_standard         True   1/1        1.0    1.0    1.0    1.0    PASS
+...
+12/12 cases passed
+```
+
+Options:
+- `--case eval_bf_standard` — run only one case
+- `--json` — emit machine-readable JSON metrics
+
+### Metrics explained
+
+| Metric | Meaning | Vacuous case |
+|---|---|---|
+| alert match | Fired alert rules equal expected rules | N/A |
+| incident count | Produced incident count equals expected | N/A |
+| retrieval precision | Of retrieved playbook docs, how many were expected | empty+empty = 1.0 |
+| retrieval recall | Of expected playbook docs, how many were retrieved | empty expected = 1.0 |
+| triage recall | Of expected recommendation actions, how many were produced | empty expected = 1.0 |
+| evidence recall | Of alert evidence event IDs, how many got descriptions | empty = 0.0 |
+
+Playbook-derived recommendations are legitimate extras and do not count against triage precision.
+
+### Current results
+
+All 12 synthetic cases pass: 12/12 PASS, alert match 12/12, retrieval precision/recall 1.0/1.0, triage recall 1.0/1.0, evidence grounding 1.0 where alert evidence exists.
+
+These are **developer-authored behavioural checks**, not a representative accuracy benchmark. With n=12 synthetic cases they confirm the pipeline behaves as designed on representative inputs; they do not estimate real-world detection performance.
+
+### Test coverage
+
+`tests/unit/test_evaluation.py` asserts all 12 cases pass end-to-end plus scoring bounds and vacuous-set semantics. The evaluation command and its tests run offline with no network calls, no heavy dependencies, and no real response actions.
