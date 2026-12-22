@@ -277,6 +277,69 @@ class TestAPI(unittest.TestCase):
             self.assertTrue(e.get("source"))
             self.assertTrue(e.get("event_type"))
             self.assertTrue(e.get("timestamp"))
+
+    def test_normalize_alert_valid(self):
+        from backend.normalization.schema import normalize_alert
+        result = normalize_alert({
+            "event_id": "e1", "timestamp": "2026-10-01T03:11:00", "source": "t",
+            "event_type": "login_failure", "severity": "low"
+        })
+        self.assertEqual(result["event_id"], "e1")
+        self.assertEqual(result["severity"], "low")
+
+    def test_normalize_alert_missing_fields(self):
+        from backend.normalization.schema import AlertSchemaError, normalize_alert
+        with self.assertRaises(AlertSchemaError):
+            normalize_alert({"event_id": "e1", "timestamp": "bad"})
+
+    def test_normalize_alert_bad_event_id(self):
+        from backend.normalization.schema import normalize_alert, AlertSchemaError
+        with self.assertRaises(AlertSchemaError):
+            normalize_alert({
+                "event_id": "x<y", "timestamp": "2026-10-01T03:11:00", "source": "t",
+                "event_type": "login_failure", "severity": "low"
+            })
+
+    def test_normalize_alert_empty_severity(self):
+        from backend.normalization.schema import normalize_alert, AlertSchemaError
+        with self.assertRaises(AlertSchemaError):
+            normalize_alert({
+                "event_id": "e1", "timestamp": "2026-10-01T03:11:00", "source": "t",
+                "event_type": "login_failure", "severity": "doomsday"
+            })
+
+    def test_validate_simulated_security_alert(self):
+        from backend.normalization.validators import validate_simulated_security_alert
+        result = validate_simulated_security_alert({
+            "event_id": "e1", "timestamp": "2026-10-01T03:11:00", "source": "t",
+            "event_type": "login_failure", "severity": "low"
+        })
+        self.assertEqual(result["event_id"], "e1")
+
+    def test_validate_windows_security_alert(self):
+        from backend.normalization.validators import validate_windows_security_alert
+        result = validate_windows_security_alert({
+            "event_id": "4624", "timestamp": "2026-11-21T10:00:00.0000000Z",
+            "source": "TEST-PC", "event_type": "login_success",
+            "username": "testuser", "source_ip": "192.168.1.10"
+        })
+        self.assertEqual(result["event_id"], "4624")
+
+    def test_validate_minimal_alert(self):
+        from backend.normalization.validators import validate_minimal_alert
+        result = validate_minimal_alert({
+            "event_id": "e1", "timestamp": "2026-10-01T03:11:00", "source": "t",
+            "event_type": "login_failure", "severity": "low"
+        })
+        self.assertEqual(result["event_id"], "e1")
+
+    def test_validate_minimal_alert_empty_string(self):
+        from backend.normalization.validators import validate_minimal_alert, AlertSchemaError
+        with self.assertRaises(AlertSchemaError):
+            validate_minimal_alert({
+                "event_id": "", "timestamp": "2026-10-01T03:11:00", "source": "t",
+                "event_type": "login_failure", "severity": "low"
+            })
             self.assertTrue(e.get("description"))
 
     def test_dashboard_detail_html_escapes_evidence_fields(self):
