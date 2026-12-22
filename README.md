@@ -121,6 +121,88 @@ if event:
     pipeline.ingest_event(event)
 ```
 
+## Windows Security Event XML Ingestion Endpoint (`POST /events/windows`)
+
+The `POST /events/windows` endpoint accepts Windows Security event XML (Event IDs 4624/4625) directly
+via HTTP. It uses the same adapter and normalization pipeline as the Python API.
+
+**Request formats:**
+
+*Raw XML (Content-Type: `application/xml` or `text/xml`):*
+```bash
+curl -X POST http://127.0.0.1:5000/events/windows \
+  -H "Content-Type: application/xml" \
+  -d '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System>
+      <Provider Name="Microsoft-Windows-Security-Auditing" Guid="{54849625-5478-4994-a5ba-3e3b0328c30d}"/>
+      <EventID>4624</EventID>
+      <TimeCreated SystemTime="2026-11-21T11:00:00.0000000Z"/>
+      <EventRecordID>1002</EventRecordID>
+      <Channel>Security</Channel>
+      <Computer>TEST-PC</Computer>
+    </System>
+    <EventData>
+      <Data Name="TargetUserName">admin</Data>
+      <Data Name="LogonType">2</Data>
+      <Data Name="IpAddress">192.168.1.11</Data>
+      <Data Name="ProcessName">C:\Windows\System32\test.exe</Data>
+    </EventData>
+  </Event>'
+```
+
+*JSON with `xml` field (Content-Type: `application/json`):*
+```bash
+curl -X POST http://127.0.0.1:5000/events/windows \
+  -H "Content-Type: application/json" \
+  -d '{"xml": "<Event>...</Event>"}'
+```
+
+*JSON with `events` array (multiple events):*
+```bash
+curl -X POST http://127.0.0.1:5000/events/windows \
+  -H "Content-Type: application/json" \
+  -d '{"events": ["<Event>...</Event>", "<Event>...</Event>"]}'
+```
+
+**Supported Windows event IDs and logon types:**
+- Event ID 4624 (successful logon) — Logon Types 2 (interactive), 3 (network), 10 (remote interactive)
+- Event ID 4625 (failed logon) — Logon Types 2, 3, 10
+- Must be from the "Security" channel with provider "Microsoft-Windows-Security-Auditing"
+
+**Response fields (JSON):**
+```json
+{
+  "ingested": 1,
+  "unsupported": 0,
+  "parse_errors": [],
+  "validation_errors": [],
+  "events": [
+    {
+      "event_id": "evt_...",
+      "event_type": "login_success",
+      "severity": "informational"
+    }
+  ],
+  "alerts": 0
+}
+```
+
+**Error codes:**
+- `201` — At least one event ingested successfully
+- `200` — No events ingested, no errors (e.g., all events had unsupported logon types)
+- `400` — Malformed XML (raw XML body), empty XML body, invalid JSON, no XML records provided, or oversized request
+- `413` — Request body exceeds 1 MiB limit
+- `415` — Unsupported media type (must be `application/xml`, `text/xml`, or `application/json`)
+- `422` — Malformed XML in JSON body, or validation errors during normalization
+
+**Limitations:**
+- Service logons (LogonType 5), batch, unlock, and other logon types are ignored (counted in `unsupported`)
+- Non-Security channel events are rejected
+- Non-Microsoft-Windows-Security-Auditing providers are rejected
+- Severity defaults to "informational" (Windows events have no inherent severity)
+- No authentication; do not expose to untrusted callers or the public internet
+- Request body capped at 1 MiB (not a substitute for authentication or rate limiting)
+
 ## Architecture status (stated plainly)
 Preferred stack was FastAPI + PostgreSQL/SQLAlchemy + Pydantic. The build sandbox had **no network access**, so the
 project uses **Flask + stdlib sqlite3 + validated dataclasses**. This is deliberate and documented; migration is future work.
