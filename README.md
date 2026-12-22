@@ -15,6 +15,10 @@ network, host, firewall, or identity provider (enforced by a static test).
 
 ## Implemented capabilities
 - JSON event ingestion with validation; duplicate-ID integrity checks; tolerant of unknown fields
+- **Windows Security Event Log adapter**: converts Event IDs 4624 (successful logon) and 4625
+  (failed logon) from the Windows Security channel into canonical events with account,
+  source IP, host, logon type, and raw event data preserved. Uses the existing Windows
+  Security event parser and alert normalization layer.
 - 7 deterministic detections: brute force, credential compromise, suspicious PowerShell, credential dumping,
   privilege escalation, suspicious external connection, lateral movement (each cites its evidence event IDs)
 - IsolationForest anomaly **signal** (secondary only; reports `demo_mode` when too little data)
@@ -73,6 +77,49 @@ Config via env (`.env.example`): `LLM_PROVIDER=mock`, `DB_PATH`, `PORT`, `HOST`,
 `POST /incidents/{id}/investigate`, `POST /incidents/{id}/actions` (`{"recommendation_index": n}`),
 `POST /actions/{id}/approve|reject`, `GET /reports/{id}?format=markdown|json`, `GET /dashboard/summary`, `GET /audit`, `GET /health`. `POST /demo/reset` is disabled by default and intended only for disposable local demo data.
 Errors are JSON; 409 for duplicate/conflicting state, 422 validation, 413 oversized request, 400 malformed request; stack traces are never returned.
+
+## Windows Security Event Integration
+
+The project includes a Windows Security Event Log adapter (`backend/ingestion/windows_adapter.py`)
+that converts Windows Security channel Event IDs 4624 (successful logon) and 4625 (failed logon)
+into canonical SecurityEvents. The adapter uses the existing Windows Security event parser
+(`backend/ingestion/windows_security_collector.py`) to parse XML and the alert normalization
+layer to validate and normalize the output.
+
+**Supported event shapes:**
+- Event ID 4624 (successful logon) with Logon Types 2 (interactive), 3 (network), 10 (remote interactive)
+- Event ID 4625 (failed logon) with Logon Types 2, 3, 10
+- Only events from the "Security" channel with provider "Microsoft-Windows-Security-Auditing"
+
+**Preserved fields:**
+- Account (`TargetUserName` → `username`)
+- Source IP (`IpAddress` → `source_ip`)
+- Host (`Computer` → `hostname`)
+- Logon type (`LogonType` → `raw_event.logon_type`)
+- Process (`ProcessName` → `process`)
+- Source event ID (`EventID` → `raw_event.windows_event_id`)
+- Record ID (`EventRecordID` → `raw_event.record_id`)
+- Provider (`Provider/@Name` → `raw_event.provider`)
+- Full raw XML preserved under `raw_event.xml`
+
+**Limitations:**
+- Service logons (LogonType 5), batch, unlock, and other logon types are ignored
+- Non-Security channel events are rejected
+- Non-Microsoft-Windows-Security-Auditing providers are rejected
+- No XML ingestion endpoint is exposed; use `scripts/replay.py` with custom events or
+  extend the API with a dedicated endpoint for production use
+- Severity defaults to "informational" (Windows events have no inherent severity)
+
+**Usage:**
+```python
+from backend.ingestion.windows_adapter import adapt_windows_security_event
+
+xml = "<Event>...</Event>"  # Raw Windows Security event XML
+event = adapt_windows_security_event(xml)
+if event:
+    # event is a canonical SecurityEvent dict ready for ingestion
+    pipeline.ingest_event(event)
+```
 
 ## Architecture status (stated plainly)
 Preferred stack was FastAPI + PostgreSQL/SQLAlchemy + Pydantic. The build sandbox had **no network access**, so the
