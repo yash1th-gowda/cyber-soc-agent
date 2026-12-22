@@ -10,6 +10,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from backend.database.db import Database
 from backend.investigation.agent import InvestigationAgent
 from backend.models.schemas import ValidationError
+from backend.normalization.schema import normalize_alert, AlertSchemaError
 from backend.pipeline import Pipeline
 from backend.reporting.report_generator import generate_json_report, generate_markdown_report
 from backend.response import simulator
@@ -64,9 +65,13 @@ def create_app(db_path: str = "cyber_soc.db") -> Flask:
         if raw is None:
             return jsonify({"error": "request body must be JSON"}), 400
         try:
-            result = pipeline.ingest_event(raw)
+            # Normalize the alert payload into the common SecurityEvent schema
+            normalized = normalize_alert(raw)
+            result = pipeline.ingest_event(normalized)
         except ValidationError as e:
             return jsonify({"error": str(e)}), (409 if "already exists" in str(e) else 422)
+        except AlertSchemaError as e:
+            return jsonify({"error": str(e)}), 422
         except TypeError as e:
             return jsonify({"error": f"invalid event fields: {e}"}), 422
         return jsonify(result), 201
