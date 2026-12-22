@@ -10,6 +10,8 @@ from flask import Flask, jsonify, request, send_from_directory
 from backend.database.db import Database
 from backend.investigation.agent import InvestigationAgent
 from backend.models.schemas import ValidationError
+from backend.ingestion.windows_adapter import adapt_windows_security_event, batch_adapt_windows_security_events
+from backend.ingestion.windows_security_collector import WindowsSecurityEventParseError
 from backend.normalization.schema import normalize_alert, AlertSchemaError
 from backend.pipeline import Pipeline
 from backend.reporting.report_generator import generate_json_report, generate_markdown_report
@@ -82,6 +84,108 @@ def create_app(db_path: str = "cyber_soc.db") -> Flask:
         if not isinstance(raw, dict) or not isinstance(raw.get("events"), list):
             return jsonify({"error": 'request body must be {"events": [...]}'}), 400
         return jsonify(pipeline.run_full_pipeline(raw["events"])), 201
+
+    @app.route("/events/windows", methods=["POST"])
+    def upload_windows_events():
+        """Ingest Windows Security event XML (Event IDs 4624/4625).
+
+        Accepts raw XML or JSON with XML string. Rejects unsupported
+        event shapes, malformed XML, and oversized requests.
+        """
+        # Check content type
+        content_type = request.content_type or ""
+
+        if "application/xml" in content_type or "text/xml" in content_type:
+            # Raw XML body
+            xml_text = request.get_data(as_text=True)
+            if not xml_text or not xml_text.strip():
+                return jsonify({"error": "empty XML body"}), 400
+            xml_records = [xml_text]
+        elif "application/json" in content_type:
+            # JSON with XML string or array
+            raw = request.get_json(force=True, silent=True)
+            if raw is None:
+                return jsonify({"error": "request body must be JSON"}), 400
+            if isinstance(raw, str):
+                xml_records = [raw]
+            elif isinstance(raw, dict) and "xml" in raw:
+                xml_records = [raw["xml"]]
+            elif isinstance(raw, dict) and "events" in raw and isinstance(raw["events"], list):
+                xml_records = raw["events"]
+            else:
+                return jsonify({"error": "JSON must contain 'xml' string or 'events' array"}), 400
+        else:
+            return jsonify({"error": "unsupported media type; use application/xml or application/json"}), 415
+
+        if not xml_records:
+            return jsonify({"error": "no XML records provided"}), 400
+
+        pipeline = app.config["PIPELINE"]
+        db = app.config["DB"]
+
+        result = {
+            "ingested": 0,
+            "unsupported": 0,
+            "parse_errors": [],
+            "validation_errors": [],
+            "events": [],
+        }
+
+        for index, xml_record in enumerate(xml_records):
+            try:
+                event = adapt_windows_security_event(xml_record)
+                if event is None:
+                    result["unsupported"] += 1
+                    continue
+
+                outcome = pipeline.ingest_event(event)
+
+                if outcome.get("duplicate") == "identical":
+                    # Duplicate events are not counted as ingested
+                    pass
+                else:
+                    result["ingested"] += 1
+
+                result["events"].append({
+                    "event_id": event["event_id"],
+                    "event_type": event["event_type"],
+                    "severity": event["severity"],
+                })
+                result["alerts"] = len(outcome.get("alerts", []))
+
+            except WindowsSecurityEventParseError as exc:
+                result["parse_errors"].append({
+                    "record": index + 1,
+                    "error": str(exc),
+                })
+            except AlertSchemaError as exc:
+                result["validation_errors"].append({
+                    "record": index + 1,
+                    "error": str(exc),
+                })
+            except ValidationError as exc:
+                result["validation_errors"].append({
+                    "record": index + 1,
+                    "error": str(exc),
+                })
+
+        # Determine status code
+        if result["ingested"] == 0 and (result["parse_errors"] or result["validation_errors"]):
+            # Parse errors: 400 for XML content-type, 422 for JSON content-type
+            # Validation errors are always 422
+            if result["validation_errors"]:
+                status_code = 422
+            elif result["parse_errors"]:
+                if "application/xml" in content_type or "text/xml" in content_type:
+                    status_code = 400
+                else:
+                    status_code = 422
+            else:
+                status_code = 422
+        else:
+            status_code = 201 if result["ingested"] > 0 else 200
+
+        return jsonify(result), status_code
 
     def _limit(default):
         try:

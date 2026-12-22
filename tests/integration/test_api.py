@@ -287,6 +287,221 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(result["event_id"], "e1")
         self.assertEqual(result["severity"], "low")
 
+    def test_upload_windows_events_xml(self):
+        """Upload Windows Security event XML for successful logon."""
+        success_xml = """\
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System>
+        <Provider Name="Microsoft-Windows-Security-Auditing"
+                  Guid="{54849625-5478-4994-a5ba-3e3b0328c30d}"/>
+        <EventID>4624</EventID>
+        <TimeCreated SystemTime="2026-11-21T11:00:00.0000000Z"/>
+        <EventRecordID>1002</EventRecordID>
+        <Channel>Security</Channel>
+        <Computer>TEST-PC</Computer>
+    </System>
+    <EventData>
+        <Data Name="TargetUserName">admin</Data>
+        <Data Name="LogonType">2</Data>
+        <Data Name="IpAddress">192.168.1.11</Data>
+        <Data Name="ProcessName">C:\\Windows\\System32\\test.exe</Data>
+    </EventData>
+</Event>"""
+        r = self.c.post("/events/windows",
+                        data=success_xml,
+                        content_type="application/xml")
+        self.assertEqual(r.status_code, 201)
+        body = r.get_json()
+        self.assertEqual(body["ingested"], 1)
+        self.assertEqual(body["unsupported"], 0)
+        self.assertEqual(len(body["events"]), 1)
+        self.assertEqual(body["events"][0]["event_type"], "login_success")
+
+    def test_upload_windows_events_failed_logon_xml(self):
+        """Upload Windows Security event XML for failed logon."""
+        failed_xml = """\
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System>
+        <Provider Name="Microsoft-Windows-Security-Auditing"
+                  Guid="{54849625-5478-4994-a5ba-3e3b0328c30d}"/>
+        <EventID>4625</EventID>
+        <TimeCreated SystemTime="2026-11-21T10:00:00.0000000Z"/>
+        <EventRecordID>1001</EventRecordID>
+        <Channel>Security</Channel>
+        <Computer>TEST-PC</Computer>
+    </System>
+    <EventData>
+        <Data Name="TargetUserName">testuser</Data>
+        <Data Name="LogonType">2</Data>
+        <Data Name="IpAddress">192.168.1.10</Data>
+        <Data Name="ProcessName">C:\\Windows\\System32\\test.exe</Data>
+    </EventData>
+</Event>"""
+        r = self.c.post("/events/windows",
+                        data=failed_xml,
+                        content_type="application/xml")
+        self.assertEqual(r.status_code, 201)
+        body = r.get_json()
+        self.assertEqual(body["ingested"], 1)
+        self.assertEqual(body["events"][0]["event_type"], "login_failure")
+
+    def test_upload_windows_events_json(self):
+        """Upload Windows Security event via JSON with xml field."""
+        success_xml = """\
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System>
+        <Provider Name="Microsoft-Windows-Security-Auditing"
+                  Guid="{54849625-5478-4994-a5ba-3e3b0328c30d}"/>
+        <EventID>4624</EventID>
+        <TimeCreated SystemTime="2026-11-21T11:00:00.0000000Z"/>
+        <EventRecordID>1002</EventRecordID>
+        <Channel>Security</Channel>
+        <Computer>TEST-PC</Computer>
+    </System>
+    <EventData>
+        <Data Name="TargetUserName">admin</Data>
+        <Data Name="LogonType">2</Data>
+        <Data Name="IpAddress">192.168.1.11</Data>
+        <Data Name="ProcessName">C:\\Windows\\System32\\test.exe</Data>
+    </EventData>
+</Event>"""
+        r = self.c.post("/events/windows",
+                        json={"xml": success_xml},
+                        content_type="application/json")
+        self.assertEqual(r.status_code, 201)
+        body = r.get_json()
+        self.assertEqual(body["ingested"], 1)
+
+    def test_upload_windows_events_array(self):
+        """Upload multiple Windows events via JSON events array."""
+        success_xml = """\
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System>
+        <Provider Name="Microsoft-Windows-Security-Auditing"
+                  Guid="{54849625-5478-4994-a5ba-3e3b0328c30d}"/>
+        <EventID>4624</EventID>
+        <TimeCreated SystemTime="2026-11-21T11:00:00.0000000Z"/>
+        <EventRecordID>1002</EventRecordID>
+        <Channel>Security</Channel>
+        <Computer>TEST-PC</Computer>
+    </System>
+    <EventData>
+        <Data Name="TargetUserName">admin</Data>
+        <Data Name="LogonType">2</Data>
+        <Data Name="IpAddress">192.168.1.11</Data>
+        <Data Name="ProcessName">C:\\Windows\\System32\\test.exe</Data>
+    </EventData>
+</Event>"""
+        failed_xml = """\
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System>
+        <Provider Name="Microsoft-Windows-Security-Auditing"
+                  Guid="{54849625-5478-4994-a5ba-3e3b0328c30d}"/>
+        <EventID>4625</EventID>
+        <TimeCreated SystemTime="2026-11-21T10:00:00.0000000Z"/>
+        <EventRecordID>1001</EventRecordID>
+        <Channel>Security</Channel>
+        <Computer>TEST-PC</Computer>
+    </System>
+    <EventData>
+        <Data Name="TargetUserName">testuser</Data>
+        <Data Name="LogonType">2</Data>
+        <Data Name="IpAddress">192.168.1.10</Data>
+        <Data Name="ProcessName">C:\\Windows\\System32\\test.exe</Data>
+    </EventData>
+</Event>"""
+        r = self.c.post("/events/windows",
+                        json={"events": [success_xml, failed_xml]},
+                        content_type="application/json")
+        self.assertEqual(r.status_code, 201)
+        body = r.get_json()
+        self.assertEqual(body["ingested"], 2)
+
+    def test_upload_windows_unsupported_logon_type(self):
+        """Unsupported logon type returns 200 with unsupported count."""
+        service_xml = """\
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+    <System>
+        <Provider Name="Microsoft-Windows-Security-Auditing"
+                  Guid="{54849625-5478-4994-a5ba-3e3b0328c30d}"/>
+        <EventID>4624</EventID>
+        <TimeCreated SystemTime="2026-11-21T10:00:00.0000000Z"/>
+        <EventRecordID>1001</EventRecordID>
+        <Channel>Security</Channel>
+        <Computer>TEST-PC</Computer>
+    </System>
+    <EventData>
+        <Data Name="TargetUserName">testuser</Data>
+        <Data Name="LogonType">5</Data>
+        <Data Name="IpAddress">192.168.1.10</Data>
+        <Data Name="ProcessName">C:\\Windows\\System32\\test.exe</Data>
+    </EventData>
+</Event>"""
+        r = self.c.post("/events/windows",
+                        data=service_xml,
+                        content_type="application/xml")
+        self.assertEqual(r.status_code, 200)
+        body = r.get_json()
+        self.assertEqual(body["ingested"], 0)
+        self.assertEqual(body["unsupported"], 1)
+
+    def test_upload_windows_malformed_xml(self):
+        """Malformed XML returns 400 with parse error."""
+        r = self.c.post("/events/windows",
+                        data="<Event>not closed",
+                        content_type="application/xml")
+        self.assertEqual(r.status_code, 400)
+        body = r.get_json()
+        self.assertEqual(len(body["parse_errors"]), 1)
+        self.assertEqual(body["ingested"], 0)
+
+    def test_upload_windows_malformed_xml_json(self):
+        """Malformed XML in JSON returns 422 with parse error."""
+        r = self.c.post("/events/windows",
+                        json={"xml": "<Event>not closed"},
+                        content_type="application/json")
+        self.assertEqual(r.status_code, 422)
+        body = r.get_json()
+        self.assertEqual(len(body["parse_errors"]), 1)
+
+    def test_upload_windows_empty_body(self):
+        """Empty XML body returns 400."""
+        r = self.c.post("/events/windows",
+                        data="",
+                        content_type="application/xml")
+        self.assertEqual(r.status_code, 400)
+        body = r.get_json()
+        self.assertIn("empty", body["error"].lower())
+
+    def test_upload_windows_oversized(self):
+        """Oversized request returns 413."""
+        # Create XML larger than 1 MiB
+        large_xml = "<Event>" + "x" * (2 * 1024 * 1024) + "</Event>"
+        r = self.c.post("/events/windows",
+                        data=large_xml,
+                        content_type="application/xml")
+        self.assertEqual(r.status_code, 413)
+        body = r.get_json()
+        self.assertEqual(body["error"], "request body too large")
+
+    def test_upload_windows_unsupported_media_type(self):
+        """Unsupported media type returns 415."""
+        r = self.c.post("/events/windows",
+                        data="some text",
+                        content_type="text/plain")
+        self.assertEqual(r.status_code, 415)
+        body = r.get_json()
+        self.assertEqual(body["error"], "unsupported media type; use application/xml or application/json")
+
+    def test_upload_windows_invalid_json(self):
+        """Invalid JSON returns 400."""
+        r = self.c.post("/events/windows",
+                        data="not json",
+                        content_type="application/json")
+        self.assertEqual(r.status_code, 400)
+        body = r.get_json()
+        self.assertEqual(body["error"], "request body must be JSON")
+
     def test_normalize_alert_missing_fields(self):
         from backend.normalization.schema import AlertSchemaError, normalize_alert
         with self.assertRaises(AlertSchemaError):
