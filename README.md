@@ -190,7 +190,7 @@ curl -X POST http://127.0.0.1:5000/events/windows \
 **Error codes:**
 - `201` — At least one event ingested successfully
 - `200` — No events ingested, no errors (e.g., all events had unsupported logon types)
-- `400` — Malformed XML (raw XML body), empty XML body, invalid JSON, no XML records provided, or oversized request
+- `400` — Malformed XML (raw XML body), empty XML body, invalid JSON, no XML records provided
 - `413` — Request body exceeds 1 MiB limit
 - `415` — Unsupported media type (must be `application/xml`, `text/xml`, or `application/json`)
 - `422` — Malformed XML in JSON body, or validation errors during normalization

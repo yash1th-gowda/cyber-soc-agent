@@ -88,11 +88,81 @@ async function rDash(){
 }
 async function rAlerts(){
   const a = await j("/alerts?limit=300");
-  main.innerHTML = `<div class="panel"><h2>Alerts</h2><table><tr><th>Alert</th><th>Rule</th><th>Severity</th><th>Confidence</th><th>Reason</th><th>Incident</th><th>Created</th></tr>` +
-   a.map(x=>`<tr><td>${esc(x.alert_id)}</td><td>${esc(x.rule)}</td><td><span class="${sev(x.severity)}">${up(x.severity)}</span></td>
-   <td>${Math.round(x.confidence*100)}%</td><td>${esc((x.reasoning||[])[0])}</td><td>${esc(x.incident_id)||"-"}</td><td class="muted">${esc((x.created_at||"").slice(0,19))}</td></tr>`).join("") + "</table></div>";
+  const filterHtml = `<div style="display:flex;gap:12px;margin-bottom:12px;flex-wrap:wrap">
+    <input type="text" id="alert-search" placeholder="Search alerts..." style="flex:1;min-width:200px;padding:6px 10px;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:4px" aria-label="Search alerts">
+    <select id="alert-severity" style="padding:6px 10px;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:4px" aria-label="Filter by severity"><option value="">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="informational">Informational</option></select>
+    <select id="alert-rule" style="padding:6px 10px;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:4px" aria-label="Filter by rule"><option value="">All rules</option></select>
+  </div>`;
+  main.innerHTML = `<div class="panel"><h2>Alerts</h2>${filterHtml}<div id="alerts-table">${renderAlertsTable(a)}</div></div>`;
+  setupAlertsFilters(a);
 }
-async function rIncs(){ main.innerHTML = `<div class="panel"><h2>All Incidents</h2>${incTable(await j("/incidents?limit=500"))}</div>`; wire(); }
+
+function renderAlertsTable(list){
+  if(!list.length) return '<div class="muted">No alerts match the current filters.</div>';
+  return `<table><tr><th>Alert</th><th>Rule</th><th>Severity</th><th>Confidence</th><th>Reason</th><th>Incident</th><th>Created</th></tr>` +
+   list.map(x=>`<tr><td>${esc(x.alert_id)}</td><td>${esc(x.rule)}</td><td><span class="${sev(x.severity)}">${up(x.severity)}</span></td>
+   <td>${Math.round(x.confidence*100)}%</td><td>${esc((x.reasoning||[])[0])}</td><td>${esc(x.incident_id)||"-"}</td><td class="muted">${esc((x.created_at||"").slice(0,19))}</td></tr>`).join("") + "</table>";
+}
+
+function setupAlertsFilters(allAlerts){
+  const search = document.getElementById("alert-search");
+  const severityFilter = document.getElementById("alert-severity");
+  const ruleFilter = document.getElementById("alert-rule");
+  const tableContainer = document.getElementById("alerts-table");
+
+  // Populate rule filter options
+  const rules = [...new Set(allAlerts.map(a => a.rule).filter(Boolean))].sort();
+  ruleFilter.innerHTML = '<option value="">All rules</option>' + rules.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
+
+  function applyFilters(){
+    const term = (search.value || "").toLowerCase();
+    const sev = severityFilter.value;
+    const rule = ruleFilter.value;
+    const filtered = allAlerts.filter(a => {
+      const hay = `${a.alert_id} ${a.rule} ${a.severity} ${(a.reasoning||[]).join(" ")} ${a.incident_id||""}`.toLowerCase();
+      return (!term || hay.includes(term)) && (!sev || a.severity === sev) && (!rule || a.rule === rule);
+    });
+    tableContainer.innerHTML = renderAlertsTable(filtered);
+  }
+
+  search.addEventListener("input", applyFilters);
+  severityFilter.addEventListener("change", applyFilters);
+  ruleFilter.addEventListener("change", applyFilters);
+}
+
+async function rIncs(){
+  const all = await j("/incidents?limit=500");
+  const filterHtml = `<div style="display:flex;gap:12px;margin-bottom:12px;flex-wrap:wrap">
+    <input type="text" id="inc-search" placeholder="Search incidents..." style="flex:1;min-width:200px;padding:6px 10px;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:4px" aria-label="Search incidents">
+    <select id="inc-severity" style="padding:6px 10px;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:4px" aria-label="Filter by severity"><option value="">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="informational">Informational</option></select>
+    <select id="inc-status" style="padding:6px 10px;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:4px" aria-label="Filter by status"><option value="">All statuses</option><option value="open">Open</option><option value="closed">Closed</option><option value="investigating">Investigating</option></select>
+  </div>`;
+  main.innerHTML = `<div class="panel"><h2>All Incidents</h2>${filterHtml}<div id="incs-table">${incTable(all)}</div></div>`;
+  setupIncidentsFilters(all);
+}
+
+function setupIncidentsFilters(allIncidents){
+  const search = document.getElementById("inc-search");
+  const severityFilter = document.getElementById("inc-severity");
+  const statusFilter = document.getElementById("inc-status");
+  const tableContainer = document.getElementById("incs-table");
+
+  function applyFilters(){
+    const term = (search.value || "").toLowerCase();
+    const sev = severityFilter.value;
+    const status = statusFilter.value;
+    const filtered = allIncidents.filter(i => {
+      const hay = [i.incident_id, i.title, i.severity, i.status].join(" ").toLowerCase();
+      return (!term || hay.includes(term)) && (!sev || i.severity === sev) && (!status || i.status === status);
+    });
+    tableContainer.innerHTML = incTable(filtered);
+    wire();
+  }
+
+  search.addEventListener("input", applyFilters);
+  severityFilter.addEventListener("change", applyFilters);
+  statusFilter.addEventListener("change", applyFilters);
+}
 async function rAudit(){
   const a = await j("/audit?limit=300");
   main.innerHTML = `<div class="panel"><h2>Audit Trail</h2><table><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Result</th></tr>` +
